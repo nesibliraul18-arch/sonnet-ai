@@ -250,6 +250,33 @@ section[data-testid="stSidebar"] .stButton > button[kind="secondary"] { text-ali
     [data-testid="stChatInput"] textarea { font-size: 16px !important; }
     [data-testid="stBottom"] { padding-bottom: env(safe-area-inset-bottom, 0); }
 }
+div[data-testid="stButton"] > button,
+button[kind="secondary"],
+button[kind="primary"] {
+    background-color: #18181b !important;
+    color: #f4f4f5 !important;
+    border: 1px solid #3f3f46 !important;
+    border-radius: 14px !important;
+    text-align: left !important;
+}
+
+div[data-testid="stButton"] > button:hover {
+    background-color: #27272a !important;
+    border-color: #71717a !important;
+}
+
+div[data-testid="stButton"] > button p,
+div[data-testid="stButton"] > button span,
+div[data-testid="stButton"] > button div {
+    color: #f4f4f5 !important;
+}
+
+div[data-testid="stChatInput"] textarea,
+div[data-testid="stChatInput"] > div {
+    background-color: #18181b !important;
+    color: #f4f4f5 !important;
+    border-color: #3f3f46 !important;
+}
 </style>
 """,
     unsafe_allow_html=True,
