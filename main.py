@@ -444,23 +444,12 @@ CHITCHAT_RE = re.compile(
     r"как дела|как ты|как жизнь|привет|спасибо|nə var|necəsən|salam|how are you|hello|thanks",
     re.I,
 )
-QUESTION_RE = re.compile(
-    r"\?|^\s*(кто|что|где|когда|сколько|почему|зачем|какой|какая|какое|какие|как|чей|qaç|nə|kim|harada|necə|niyə|"
-    r"who|what|where|when|why|how|which)\b",
-    re.I,
-)
-FRESH_RE = re.compile(
-    r"курс|новост|сегодня|сейчас|текущ|последн|актуальн|цена|стоимост|президент|премьер|чемпион|счёт|результат|"
-    r"матч|выбор|bu gün|indi|xəbər|qiymət|kurs|news|today|latest|price|current|score|champion",
-    re.I,
-)
-NEWS_RE = re.compile(r"новост|сегодня|последн|xəbər|bu gün|news|today|latest", re.I)
 
 
 def needs_search(text: str) -> bool:
-    if len(text) > 400 or CREATIVE_RE.search(text) or CHITCHAT_RE.search(text):
+    if len(text.strip()) < 2 or len(text) > 500 or CREATIVE_RE.search(text) or CHITCHAT_RE.search(text):
         return False
-    return bool(QUESTION_RE.search(text) or FRESH_RE.search(text))
+    return True
 
 
 def extract_city(text: str) -> str:
@@ -505,6 +494,7 @@ def get_weather(city: str) -> str | None:
             "latitude": loc["latitude"],
             "longitude": loc["longitude"],
             "timezone": "auto",
+            "past_days": 1,
             "current": "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m",
             "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code",
             "forecast_days": 3,
@@ -521,39 +511,45 @@ def get_weather(city: str) -> str | None:
         f"{WMO.get(c['weather_code'], 'без описания')}, влажность {c['relative_humidity_2m']}%, "
         f"ветер {c['wind_speed_10m']} м/с, осадки {c['precipitation']} мм.",
     ]
-    for i, day_name in enumerate(["Сегодня", "Завтра", "Послезавтра"]):
-        lines.append(
-            f"{day_name}: от {round(d['temperature_2m_min'][i])}°C до {round(d['temperature_2m_max'][i])}°C, "
-            f"{WMO.get(d['weather_code'][i], '')}, вероятность осадков до {d['precipitation_probability_max'][i]}%."
-        )
+    for i, day_name in enumerate(["Вчера", "Сегодня", "Завтра"]):
+        if i < len(d.get("temperature_2m_min", [])):
+            lines.append(
+                f"{day_name}: от {round(d['temperature_2m_min'][i])}°C до {round(d['temperature_2m_max'][i])}°C, "
+                f"{WMO.get(d['weather_code'][i], '')}, вероятность осадков до {d['precipitation_probability_max'][i]}%."
+            )
     return "\n".join(lines)
 
 
 def web_search(query: str, n: int = 5) -> tuple[list[dict], str | None]:
+    tavily_key = get_secret_or_env("TAVILY_API_KEY")
+    if not tavily_key:
+        return [], "missing_tavily_key"
     try:
-        from ddgs import DDGS
+        from tavily import TavilyClient
     except ImportError:
-        try:
-            from duckduckgo_search import DDGS
-        except ImportError:
-            return [], "not_installed"
+        return [], "not_installed"
     try:
-        results = []
-        ddgs_client = DDGS()
-        if NEWS_RE.search(query):
-            try:
-                results += list(ddgs_client.news(query, max_results=4))
-            except Exception:
-                pass
-        results += list(ddgs_client.text(query, max_results=n))
+        client = TavilyClient(api_key=tavily_key)
+        res = client.search(
+            query=query,
+            search_depth="basic",
+            max_results=n,
+            include_answer=True,
+        )
         out = []
-        for r in results:
-            url = r.get("href") or r.get("url") or ""
+        if res.get("answer"):
+            out.append({
+                "title": "Краткая сводка поиска",
+                "body": res["answer"],
+                "url": "",
+                "date": "",
+            })
+        for r in res.get("results", []):
             out.append({
                 "title": r.get("title", ""),
-                "body": r.get("body", ""),
-                "url": url,
-                "date": r.get("date", ""),
+                "body": r.get("content", ""),
+                "url": r.get("url", ""),
+                "date": r.get("published_date", ""),
             })
         return out, (None if out else "empty")
     except Exception:
@@ -587,7 +583,8 @@ def build_messages(history: list[dict], status) -> tuple[list[dict], list[tuple[
             results, err = web_search(query[:250])
             if results:
                 ctx = "\n".join(
-                    f"{i}. {r['title']} — {r['body'][:350]} ({domain(r['url'])}{', ' + r['date'] if r['date'] else ''})"
+                    f"{i}. {r['title']} — {r['body'][:350]}"
+                    + (f" ({domain(r['url'])}" + (f", {r['date']}" if r["date"] else "") + ")" if r["url"] else "")
                     for i, r in enumerate(results, 1)
                 )
                 seen = set()
@@ -746,53 +743,38 @@ def cursor_html(text: str) -> str:
     return "" if text.count("```") % 2 else ' <span class="cursor"></span>'
 
 
-def thinking(label: str = "") -> str:
-    extra = f"<span>{label}…</span>" if label else ""
-    return f'<div class="typing"><i></i><i></i><i></i>{extra}</div>'
+def thinking(placeholder, label: str = "Думаю") -> None:
+    placeholder.markdown(
+        f'<div class="typing"><i></i><i></i><i></i><span>{label}…</span></div>',
+        unsafe_allow_html=True,
+    )
 
 
-user_input = st.chat_input(f"Напишите сообщение для {APP_NAME}…") or pending
+prompt = st.chat_input(f"Напишите сообщение для {APP_NAME}") or pending
 
-if user_input:
+if prompt:
     if hero is not None:
         hero.empty()
-    st.session_state.history.append({"role": "user", "content": user_input})
-    persist(title_hint=user_input)
+    st.session_state.history.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
-        st.markdown(user_input)
+        st.markdown(prompt)
 
     with st.chat_message("assistant"):
         box = st.empty()
-
-        def status(label: str = "") -> None:
-            box.markdown(thinking(label), unsafe_allow_html=True)
-
-        status()
-        reply = ""
+        thinking(box)
         try:
-            messages, sources, _hint = build_messages(st.session_state.history, status)
-            status()
+            messages, sources, _ = build_messages(st.session_state.history, lambda lbl: thinking(box, lbl))
+            full = ""
             for piece in stream_reply(messages):
-                n = len(piece)
-                steps = min(n, 5)
-                base = reply
-                for i in range(1, steps + 1):
-                    shown = base + piece[: -(-n * i // steps)]
-                    box.markdown(shown + cursor_html(shown), unsafe_allow_html=True)
-                    if steps > 1 and i < steps:
-                        time.sleep(0.01)
-                reply += piece
-
-            if sources and reply.strip():
-                links = " · ".join(f"[{d}]({u})" for d, u in sources)
-                reply += f"\n\n<sub>Источники: {links}</sub>"
-
-            box.markdown(reply, unsafe_allow_html=True)
-            if reply.strip():
-                st.session_state.history.append({"role": "assistant", "content": reply})
-                persist(title_hint=user_input)
+                full += piece
+                box.markdown(full + cursor_html(full), unsafe_allow_html=True)
+            if sources:
+                links = " · ".join(f"[{name}]({url})" for name, url in sources)
+                full += f"\n\n<small>Источники: {links}</small>"
+            box.markdown(full, unsafe_allow_html=True)
         except Exception as exc:
-            err_msg = f"⚠️ Ошибка: {exc}"
-            box.markdown(err_msg)
-            st.session_state.history.append({"role": "assistant", "content": err_msg})
-            persist(title_hint=user_input)
+            full = f"⚠️ Ошибка: {exc}"
+            box.markdown(full)
+
+    st.session_state.history.append({"role": "assistant", "content": full})
+    persist(title_hint=prompt)
