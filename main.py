@@ -21,7 +21,7 @@ TZ_LABEL = "Баку, UTC+4"
 
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 AVAILABLE_MODELS = [
-    "llama-3.1-8b-instant",
+    "openai/gpt-oss-120b",
     "qwen/qwen3-32b",
     "deepseek-r1-distill-llama-70b",
 ]
