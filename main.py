@@ -520,7 +520,7 @@ def get_weather(city: str) -> str | None:
     return "\n".join(lines)
 
 
-def web_search(query: str, n: int = 5) -> tuple[list[dict], str | None]:
+def web_search(query: str, n: int = 6) -> tuple[list[dict], str | None]:
     tavily_key = get_secret_or_env("TAVILY_API_KEY")
     if not tavily_key:
         return [], "missing_tavily_key"
@@ -532,7 +532,7 @@ def web_search(query: str, n: int = 5) -> tuple[list[dict], str | None]:
         client = TavilyClient(api_key=tavily_key)
         res = client.search(
             query=query,
-            search_depth="basic",
+            search_depth="advanced",
             max_results=n,
             include_answer=True,
         )
@@ -564,37 +564,26 @@ def build_messages(history: list[dict], status) -> tuple[list[dict], list[tuple[
     user_text = history[-1]["content"]
     ctx, sources, hint = "", [], ""
 
-    if st.session_state.get("web_on", True):
-        if WEATHER_RE.search(user_text):
-            status("Узнаю погоду")
-            try:
-                ctx = get_weather(extract_city(user_text)) or ""
-            except Exception:
-                ctx = ""
-            if ctx:
-                sources = [("Open-Meteo", "[https://open-meteo.com/](https://open-meteo.com/)")]
-            else:
-                hint = "failed"
-        elif needs_search(user_text):
-            status("Проверяю в интернете")
-            query = user_text
-            if len(user_text) < 25 and len(history) >= 3:
-                query = history[-3]["content"] + " " + user_text
-            results, err = web_search(query[:250])
-            if results:
-                ctx = "\n".join(
-                    f"{i}. {r['title']} — {r['body'][:350]}"
-                    + (f" ({domain(r['url'])}" + (f", {r['date']}" if r["date"] else "") + ")" if r["url"] else "")
-                    for i, r in enumerate(results, 1)
-                )
-                seen = set()
-                for r in results:
-                    d = domain(r["url"])
-                    if r["url"] and d not in seen and len(sources) < 3:
-                        seen.add(d)
-                        sources.append((d, r["url"]))
-            else:
-                hint = err or "failed"
+    if st.session_state.get("web_on", True) and needs_search(user_text):
+        status("Проверяю в интернете")
+        query = user_text
+        if len(user_text) < 25 and len(history) >= 3:
+            query = history[-3]["content"] + " " + user_text
+        results, err = web_search(query[:250])
+        if results:
+            ctx = "\n".join(
+                f"{i}. {r['title']} — {r['body'][:400]}"
+                + (f" ({domain(r['url'])}" + (f", {r['date']}" if r["date"] else "") + ")" if r["url"] else "")
+                for i, r in enumerate(results, 1)
+            )
+            seen = set()
+            for r in results:
+                d = domain(r["url"])
+                if r["url"] and d not in seen and len(sources) < 3:
+                    seen.add(d)
+                    sources.append((d, r["url"]))
+        else:
+            hint = err or "failed"
 
     content = user_text
     if ctx:
